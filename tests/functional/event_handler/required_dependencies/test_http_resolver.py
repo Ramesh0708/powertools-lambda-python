@@ -1056,6 +1056,43 @@ async def test_asgi_duplicate_headers():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("raw_value", "expected"),
+    [
+        (b"Jose", "Jose"),
+        ("José".encode(), "José"),
+        ("José".encode("latin-1"), "José"),
+    ],
+)
+async def test_asgi_header_value_encodings(raw_value: bytes, expected: str):
+    # GIVEN an ASGI request whose header value is ASCII, UTF-8, or Latin-1
+    app = HttpResolverLocal()
+
+    @app.get("/headers")
+    def get_headers():
+        return {"name": app.current_event.headers.get("x-name", "")}
+
+    scope = {
+        "type": "http",
+        "method": "GET",
+        "path": "/headers",
+        "query_string": b"",
+        "headers": [(b"x-name", raw_value)],
+    }
+
+    receive = make_asgi_receive()
+    send, captured = make_asgi_send()
+
+    # WHEN called via ASGI interface
+    await app(scope, receive, send)
+
+    # THEN the request is routed and the header value is preserved
+    assert captured["status_code"] == 200
+    body = json.loads(captured["body"])
+    assert body["name"] == expected
+
+
+@pytest.mark.asyncio
 async def test_asgi_with_cookies():
     # GIVEN an app that sets cookies
     from aws_lambda_powertools.shared.cookies import Cookie
