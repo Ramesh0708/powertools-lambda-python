@@ -54,3 +54,36 @@ def test_s3_eventbridge_notification_object_key_is_not_url_decoded(key: str):
 
     # THEN the key is returned unchanged
     assert parsed_event.detail.object.key == key
+
+
+def test_s3_eventbridge_notification_object_version_id_when_present():
+    # GIVEN an S3 EventBridge event that includes an object version-id
+    raw_event = load_event("s3EventBridgeNotificationObjectCreatedEvent.json")
+    raw_event["detail"]["object"]["version-id"] = "IYV3p45BT0ac8hjHg1houSdS1a.Mro8e"
+
+    # WHEN it's parsed
+    parsed_event = S3EventBridgeNotificationEvent(raw_event)
+
+    # THEN the version ID is returned
+    assert parsed_event.detail.object.version_id == "IYV3p45BT0ac8hjHg1houSdS1a.Mro8e"
+
+
+def test_s3_eventbridge_notification_object_version_id_absent_for_unversioned_bucket():
+    # GIVEN an S3 EventBridge event for a bucket without versioning (no version-id)
+    raw_event = load_event("s3EventBridgeNotificationObjectCreatedEvent.json")
+    assert "version-id" not in raw_event["detail"]["object"]
+
+    # WHEN it's parsed
+    parsed_event = S3EventBridgeNotificationEvent(raw_event)
+
+    # THEN version_id is None rather than raising KeyError
+    assert parsed_event.detail.object.version_id is None
+
+
+def test_s3_eventbridge_notification_object_version_id_absent_from_minimal_event():
+    # GIVEN the minimal unversioned-bucket payload from issue 9103
+    event = S3EventBridgeNotificationEvent({"detail": {"object": {"key": "my-key", "size": 5}}})
+
+    # WHEN version_id is accessed
+    # THEN it is None rather than raising KeyError
+    assert event.detail.object.version_id is None
