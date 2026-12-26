@@ -419,3 +419,16 @@ def test_api_gateway_route_arn_parser():
     details = parse_api_gateway_arn(arn)
     assert details.resource == ""
     assert details.arn == arn + "/"
+
+
+def test_api_gateway_route_arn_parser_keeps_colon_in_resource():
+    arn = "arn:aws:execute-api:us-west-1:123456789012:abc123/prod/POST/v1/models/m1:predict"
+    details = parse_api_gateway_arn(arn)
+
+    assert details.arn == arn
+    assert details.region == "us-west-1"
+    assert details.aws_account_id == "123456789012"
+    assert details.api_id == "abc123"
+    assert details.stage == "prod"
+    assert details.http_method == "POST"
+    assert details.resource == "v1/models/m1:predict"

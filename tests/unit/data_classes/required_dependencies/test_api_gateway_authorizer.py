@@ -7,6 +7,7 @@ from aws_lambda_powertools.utilities.data_classes.api_gateway_authorizer_event i
     APIGatewayAuthorizerResponse,
     APIGatewayAuthorizerTokenEvent,
     HttpVerb,
+    parse_api_gateway_arn,
 )
 
 
@@ -286,3 +287,131 @@ def test_authorizer_response_from_route_arn_keeps_partition(partition):
 
     # THEN the policy resource is the ARN API Gateway sent, partition included
     assert builder.asdict()["policyDocument"]["Statement"][0]["Resource"] == [arn]
+
+
+def test_parse_api_gateway_arn_keeps_colon_in_resource_path():
+    # GIVEN a method ARN whose resource path contains a custom-method colon
+    arn = "arn:aws:execute-api:us-west-1:123456789012:abc123/prod/POST/v1/models/m1:predict"
+
+    # WHEN the ARN is parsed
+    parsed = parse_api_gateway_arn(arn)
+
+    # THEN the full resource path is preserved and the ARN can be rebuilt
+    assert parsed.api_id == "abc123"
+    assert parsed.stage == "prod"
+    assert parsed.http_method == "POST"
+    assert parsed.resource == "v1/models/m1:predict"
+    assert parsed.arn == arn
+
+
+@pytest.mark.parametrize(
+    ("arn", "expected_resource"),
+    [
+        (
+            "arn:aws:execute-api:us-west-1:123456789012:abc123/prod/POST/v1/models/m1:predict:async",
+            "v1/models/m1:predict:async",
+        ),
+        (
+            "arn:aws:execute-api:us-west-1:123456789012:abc123/prod/GET/v1/models/{model_id}:predict",
+            "v1/models/{model_id}:predict",
+        ),
+        (
+            "arn:aws:execute-api:us-west-1:123456789012:abc123/prod/GET/v1/models/*:predict",
+            "v1/models/*:predict",
+        ),
+        (
+            "arn:aws-us-gov:execute-api:us-gov-west-1:123456789012:abc123/prod/POST/v1/models/m1:predict",
+            "v1/models/m1:predict",
+        ),
+        (
+            "arn:aws:execute-api:us-west-1:123456789012:abc123/prod/POST/v1/models/m1:predict/",
+            "v1/models/m1:predict/",
+        ),
+    ],
+)
+def test_parse_api_gateway_arn_colon_resource_edge_cases(arn: str, expected_resource: str):
+    parsed = parse_api_gateway_arn(arn)
+
+    assert parsed.resource == expected_resource
+    assert parsed.arn == arn
+
+
+def test_authorizer_response_allow_route_with_colon(builder: APIGatewayAuthorizerResponse):
+    builder.allow_route(http_method="POST", resource="/v1/models/m1:predict")
+
+    assert builder.asdict() == {
+        "principalId": "foo",
+        "policyDocument": {
+            "Version": "2012-10-17",
+            "Statement": [
+                {
+                    "Action": "execute-api:Invoke",
+                    "Effect": "Allow",
+                    "Resource": ["arn:aws:execute-api:us-west-1:123456789:fantom/dev/POST/v1/models/m1:predict"],
+                },
+            ],
+        },
+    }
+
+
+def test_authorizer_response_deny_route_with_colon(builder: APIGatewayAuthorizerResponse):
+    builder.deny_route(http_method="POST", resource="/v1/models/m1:predict")
+
+    assert builder.asdict() == {
+        "principalId": "foo",
+        "policyDocument": {
+            "Version": "2012-10-17",
+            "Statement": [
+                {
+                    "Action": "execute-api:Invoke",
+                    "Effect": "Deny",
+                    "Resource": ["arn:aws:execute-api:us-west-1:123456789:fantom/dev/POST/v1/models/m1:predict"],
+                },
+            ],
+        },
+    }
+
+
+@pytest.mark.parametrize(
+    "resource",
+    [
+        "/v1/models/m1:predict",
+        "v1/models/m1:predict",
+        "/v1/models/m1:predict/",
+        "/v1/models/m1:predict:async",
+        "/v1/models/{model_id}:predict",
+        "/v1/models/*:predict",
+    ],
+)
+def test_authorizer_response_allow_route_colon_resource_edge_cases(
+    builder: APIGatewayAuthorizerResponse,
+    resource: str,
+):
+    builder.allow_route(http_method="POST", resource=resource)
+
+    expected_resource = resource.lstrip("/")
+    assert builder.asdict()["policyDocument"]["Statement"][0]["Resource"] == [
+        f"arn:aws:execute-api:us-west-1:123456789:fantom/dev/POST/{expected_resource}",
+    ]
+
+
+def test_authorizer_response_from_route_arn_with_colon_resource():
+    # GIVEN a method ARN with a colon in the resource path
+    arn = "arn:aws:execute-api:us-west-1:123456789012:abc123/prod/POST/v1/models/m1:predict"
+    parsed = parse_api_gateway_arn(arn)
+
+    # WHEN a policy is built from that ARN and the parsed route is allowed
+    builder = APIGatewayAuthorizerResponse.from_route_arn(arn, principal_id="user")
+    builder.allow_route(http_method=parsed.http_method, resource=parsed.resource)
+
+    # THEN the policy grants the original method ARN, including the colon
+    assert builder.asdict()["policyDocument"]["Statement"][0]["Resource"] == [arn]
+
+
+@pytest.mark.parametrize("resource", ["$", "/foo bar", "/foo?bar=1", "/foo#bar", ""])
+def test_authorizer_response_still_rejects_invalid_resource_paths(
+    builder: APIGatewayAuthorizerResponse,
+    resource: str,
+):
+    with pytest.raises(ValueError, match="Invalid resource path"):
+        builder.allow_route(http_method="GET", resource=resource)
