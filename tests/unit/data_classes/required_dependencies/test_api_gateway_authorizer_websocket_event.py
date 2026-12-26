@@ -5,6 +5,7 @@ import pytest
 from aws_lambda_powertools.utilities.data_classes.api_gateway_authorizer_event import (
     DENY_ALL_RESPONSE,
     APIGatewayAuthorizerResponseWebSocket,
+    parse_api_gateway_arn,
 )
 
 
@@ -194,3 +195,21 @@ def test_authorizer_response_from_route_arn_keeps_partition(partition):
 
     # THEN the policy resource is the ARN API Gateway sent, partition included
     assert builder.asdict()["policyDocument"]["Statement"][0]["Resource"] == [arn]
+
+
+def test_parse_websocket_api_gateway_arn_keeps_colon_in_resource_path():
+    arn = "arn:aws:execute-api:us-west-1:123456789012:abc123/prod/v1/models/m1:predict"
+
+    parsed = parse_api_gateway_arn(arn, is_websocket_authorizer=True)
+
+    assert parsed.http_method is None
+    assert parsed.resource == "v1/models/m1:predict"
+    assert parsed.arn == arn
+
+
+def test_websocket_authorizer_response_allow_route_with_colon(builder: APIGatewayAuthorizerResponseWebSocket):
+    builder.allow_route(resource="/v1/models/m1:predict")
+
+    assert builder.asdict()["policyDocument"]["Statement"][0]["Resource"] == [
+        "arn:aws:execute-api:us-west-1:123456789:fantom/dev/v1/models/m1:predict",
+    ]
